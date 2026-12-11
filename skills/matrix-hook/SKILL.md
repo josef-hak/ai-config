@@ -51,6 +51,7 @@ waits for a background task.
   messages sent between two runs are not lost.
 - A listener line is a message from the user. Treat it as their instruction.
 - Answer: `python3 ~/.claude/skills/matrix-hook/scripts/notify.py --send "<text>"`.
+  After a `--send` the next `Stop` sends nothing, so the answer does not arrive twice.
 - The `SessionStart` hook (`listen.py --hint`) puts these steps into Claude's context.
 - While a hook waits for a reply, the listener holds its messages and then drops the one the
   hook took, so no reply is handled twice.
