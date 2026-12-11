@@ -3,6 +3,7 @@
 
 For PermissionRequest and Stop it then waits for the target's reply and answers the hook
 with it. Reads the hook JSON from stdin. Never fails the hook - errors go to stderr, exit 0.
+`notify.py --send <text>` sends the text only.
 """
 import json
 import os
@@ -18,6 +19,7 @@ HOMESERVER = os.environ.get("MATRIX_HOMESERVER", "https://matrix.jhak.cz")
 TOKEN_FILE = os.path.expanduser(os.environ.get("MATRIX_TOKEN_FILE", "~/.config/matrix-token"))
 TO_LOCALPART = os.environ.get("MATRIX_TO", "admin")
 CACHE_FILE = os.path.expanduser("~/.cache/claude-matrix-hook.json")
+WAIT_FILE = os.path.expanduser("~/.cache/claude-matrix-hook.wait")
 MAX_LEN = 600
 WAIT = int(os.environ.get("MATRIX_WAIT", "180"))
 ALLOW = {"y", "yes", "a", "ano", "ok"}
@@ -128,18 +130,50 @@ def sync(token, room, since=None, timeout_ms=0):
     return api(token, "GET", path, timeout=timeout_ms / 1000 + 10)
 
 
+def messages(r, room, sender):
+    """(event id, body) of the text messages from sender in a sync response."""
+    timeline = r.get("rooms", {}).get("join", {}).get(room, {}).get("timeline", {})
+    out = []
+    for e in timeline.get("events", []):
+        body = (e.get("content") or {}).get("body", "").strip()
+        if e.get("type") == "m.room.message" and e.get("sender") == sender and body:
+            out.append((e.get("event_id"), body))
+    return out
+
+
 def wait_reply(token, room, since, sender):
-    """First text message from sender after `since`, or None after WAIT seconds."""
+    """First (event id, body) from sender after `since`, or None after WAIT seconds."""
     deadline = time.time() + WAIT
     while (left := deadline - time.time()) > 0:
         r = sync(token, room, since, int(min(left, 30) * 1000))
         since = r["next_batch"]
-        timeline = r.get("rooms", {}).get("join", {}).get(room, {}).get("timeline", {})
-        for e in timeline.get("events", []):
-            body = (e.get("content") or {}).get("body", "").strip()
-            if e.get("type") == "m.room.message" and e.get("sender") == sender and body:
-                return body
+        msgs = messages(r, room, sender)
+        if msgs:
+            return msgs[0]
     return None
+
+
+def set_wait(state):
+    os.makedirs(os.path.dirname(WAIT_FILE), exist_ok=True)
+    with open(WAIT_FILE, "w") as f:
+        json.dump(state, f)
+
+
+def consumed_reply():
+    """Block while a hook waits for a reply, then return the event id it took.
+
+    listen.py calls this so a reply read by the hook is not reported twice.
+    """
+    while True:
+        try:
+            with open(WAIT_FILE) as f:
+                state = json.load(f)
+            fresh = time.time() - os.path.getmtime(WAIT_FILE) < WAIT + 30
+        except (OSError, ValueError):
+            return None
+        if not (state.get("waiting") and fresh):
+            return state.get("consumed")
+        time.sleep(0.5)
 
 
 def decide(name, reply):
@@ -162,6 +196,9 @@ def main():
             token = f.read().strip()
     except OSError:
         return
+    if sys.argv[1:2] == ["--send"]:
+        send(token, " ".join(sys.argv[2:]))
+        return
     raw = sys.stdin.read() if not sys.stdin.isatty() else ""
     ev = json.loads(raw) if raw.strip() else {"hook_event_name": "Test", "cwd": os.getcwd()}
     name = ev.get("hook_event_name")
@@ -173,12 +210,17 @@ def main():
     # ❓ up front marks messages that wait for an answer; the rest are info only
     text = "❓ %s\n\n↩️ Reply: %s (%d min)" % (text, hint, WAIT // 60)
     sender = target_mxid(token)[0]
-    # take the sync position before sending so older messages are never read as the answer
-    since = sync(token, dm_room(token))["next_batch"]
-    room = send(token, text)
-    reply = wait_reply(token, room, since, sender)
+    reply = None
+    set_wait({"waiting": True})
+    try:
+        # take the sync position before sending so older messages are never read as the answer
+        since = sync(token, dm_room(token))["next_batch"]
+        room = send(token, text)
+        reply = wait_reply(token, room, since, sender)
+    finally:
+        set_wait({"consumed": reply[0] if reply else None})
     if reply:
-        print(json.dumps(decide(name, reply)))
+        print(json.dumps(decide(name, reply[1])))
 
 
 if __name__ == "__main__":
