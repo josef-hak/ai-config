@@ -33,6 +33,7 @@ info only) and takes the first message from the target user sent after the notif
   denies and is passed to Claude as the reason.
 - Stop: the reply is fed back as a `block` reason, so Claude continues with it as an instruction.
   Claude is also told to keep its answer under the 600 character cap.
+- A reply that was passed to Claude (by a hook or by the listener) gets a 👀 reaction.
 - No reply in time: the hook returns nothing - the normal terminal dialog appears / Claude stops.
   While the hook waits, the terminal shows no dialog.
 

@@ -3,7 +3,8 @@
 
 Only one process may use the encryption keys, so notify.py and listen.py do not talk to
 the server themselves:
-- they send through the unix socket SOCK: {"send": text} or {"ping": 1}, one JSON line each way
+- they send through the unix socket SOCK: {"send": text}, {"react": event id} or {"ping": 1},
+  one JSON line each way
 - the daemon appends each message from the target user to INBOX, one JSON line each
 
 notify.py starts the daemon when it is needed. Needs matrix-nio with e2e support.
@@ -117,6 +118,10 @@ async def run():
                                            ignore_unverified_devices=True)
                 if not isinstance(r, RoomSendResponse):
                     raise RuntimeError(str(r))
+            if "react" in req:
+                await client.room_send(room, "m.reaction", {"m.relates_to": {
+                    "rel_type": "m.annotation", "event_id": req["react"], "key": "👀"}},
+                    ignore_unverified_devices=True)
             resp = {"ok": True, "target": target, "e2ee": e2ee}
         except Exception as e:
             log("request failed: %r" % e)

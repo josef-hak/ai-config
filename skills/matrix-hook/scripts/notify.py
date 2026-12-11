@@ -147,6 +147,14 @@ def send(text):
     daemon({"send": text})
 
 
+def react(event_id):
+    """Mark a message with 👀 so the user sees that Claude got it."""
+    try:
+        daemon({"react": event_id})
+    except Exception as e:
+        print("matrix-hook: %s" % e, file=sys.stderr)
+
+
 def inbox_pos():
     try:
         return os.path.getsize(INBOX)
@@ -245,6 +253,7 @@ def main():
     finally:
         set_wait({"consumed": reply["id"] if reply else None})
     if reply:
+        react(reply["id"])
         print(json.dumps(decide(name, reply["body"])))
 
 

@@ -52,6 +52,7 @@ def main():
             for m in msgs:
                 if m["id"] != skip:
                     print("matrix %s: %s" % (sender, " ".join(m["body"].split())), flush=True)
+                    n.react(m["id"])
         if msgs or time.time() - checked > 60:
             checked = time.time()
             with open(STATE_FILE, "w") as f:
