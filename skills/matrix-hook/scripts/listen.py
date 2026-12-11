@@ -13,7 +13,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import notify as n
 
-STATE_FILE = os.path.expanduser("~/.cache/claude-matrix-listen.json")
+STATE_FILE = n.LISTEN_STATE
 STATE_MAX_AGE = 3600
 HERE = "~/.claude/skills/matrix-hook/scripts"
 HINT = """matrix-hook: the user can write to you over Matrix while you work or wait.

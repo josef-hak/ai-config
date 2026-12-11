@@ -23,6 +23,7 @@ TOKEN_FILE = os.path.expanduser(os.environ.get("MATRIX_TOKEN_FILE", "~/.config/m
 TO_LOCALPART = os.environ.get("MATRIX_TO", "admin")
 CACHE_FILE = os.path.expanduser("~/.cache/claude-matrix-hook.json")
 WAIT_FILE = os.path.expanduser("~/.cache/claude-matrix-hook.wait")
+LISTEN_STATE = os.path.expanduser("~/.cache/claude-matrix-listen.json")
 RUN_DIR = os.path.expanduser("~/.cache/claude-matrix-hook")
 SOCK = RUN_DIR + "/sock"
 INBOX = RUN_DIR + "/inbox.jsonl"
@@ -155,6 +156,14 @@ def react(event_id):
         print("matrix-hook: %s" % e, file=sys.stderr)
 
 
+def listener_runs():
+    """listen.py writes its state file at least once a minute."""
+    try:
+        return time.time() - os.path.getmtime(LISTEN_STATE) < 180
+    except OSError:
+        return False
+
+
 def inbox_pos():
     try:
         return os.path.getsize(INBOX)
@@ -237,7 +246,8 @@ def main():
     ev = json.loads(raw) if raw.strip() else {"hook_event_name": "Test", "cwd": os.getcwd()}
     name = ev.get("hook_event_name")
     text = build_message(ev)
-    if name not in ("PermissionRequest", "Stop"):
+    # with a listener the user can answer at any time, so Stop does not wait
+    if name not in ("PermissionRequest", "Stop") or (name == "Stop" and listener_runs()):
         send(text)
         return
     hint = "y / n [reason]" if name == "PermissionRequest" else "a reply continues the session"

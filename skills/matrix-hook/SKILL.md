@@ -20,7 +20,7 @@ in the same directory.
 |------|---------|---------|
 | `PermissionRequest` | - | 🔐 tool + command/path, then waits for a reply |
 | `Notification` | `elicitation_dialog` | ⏸️ + Claude's notification text |
-| `Stop` | - | ✅ Task done + start of the last assistant message, then waits for a reply |
+| `Stop` | - | ✅ Task done + start of the last assistant message; waits for a reply only when no listener runs |
 | `SessionStart` | - | no message - tells Claude to start the listener (see below) |
 
 ## Replies
@@ -31,7 +31,8 @@ info only) and takes the first message from the target user sent after the notif
 
 - Permission: `y`/`yes`/`a`/`ano`/`ok` allows; `n`/`no`/`ne [reason]` denies; any other text
   denies and is passed to Claude as the reason.
-- Stop: the reply is fed back as a `block` reason, so Claude continues with it as an instruction.
+- Stop: only when no listener runs (else the listener passes the reply, at any time).
+  The reply is fed back as a `block` reason, so Claude continues with it as an instruction.
   Claude is also told to keep its answer under the 600 character cap.
 - A reply that was passed to Claude (by a hook or by the listener) gets a 👀 reaction.
 - No reply in time: the hook returns nothing - the normal terminal dialog appears / Claude stops.
