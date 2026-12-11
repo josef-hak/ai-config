@@ -103,6 +103,17 @@
           {
             "type": "command",
             "command": "python3 ~/.claude/skills/matrix-hook/scripts/notify.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/skills/matrix-hook/scripts/listen.py --hint",
             "timeout": 15
           }
         ]

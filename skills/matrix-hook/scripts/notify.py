@@ -3,21 +3,30 @@
 
 For PermissionRequest and Stop it then waits for the target's reply and answers the hook
 with it. Reads the hook JSON from stdin. Never fails the hook - errors go to stderr, exit 0.
+`notify.py --send <text>` sends the text only.
+
+Messages go through the daemon (matrixd.py), which holds the encryption keys. This file
+needs only the standard library.
 """
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
 
 HOMESERVER = os.environ.get("MATRIX_HOMESERVER", "https://matrix.jhak.cz")
 TOKEN_FILE = os.path.expanduser(os.environ.get("MATRIX_TOKEN_FILE", "~/.config/matrix-token"))
 TO_LOCALPART = os.environ.get("MATRIX_TO", "admin")
 CACHE_FILE = os.path.expanduser("~/.cache/claude-matrix-hook.json")
+WAIT_FILE = os.path.expanduser("~/.cache/claude-matrix-hook.wait")
+RUN_DIR = os.path.expanduser("~/.cache/claude-matrix-hook")
+SOCK = RUN_DIR + "/sock"
+INBOX = RUN_DIR + "/inbox.jsonl"
+LOG = RUN_DIR + "/daemon.log"
 MAX_LEN = 600
 WAIT = int(os.environ.get("MATRIX_WAIT", "180"))
 ALLOW = {"y", "yes", "a", "ano", "ok"}
@@ -29,7 +38,7 @@ def api(token, method, path, body=None, timeout=5):
         HOMESERVER + "/_matrix/client/v3" + path,
         method=method,
         data=json.dumps(body).encode() if body is not None else None,
-        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", **({"Authorization": "Bearer " + token} if token else {})},
     )
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
@@ -70,6 +79,8 @@ def dm_room(token):
             "is_direct": True,
             "invite": [to],
             "preset": "trusted_private_chat",
+            "initial_state": [{"type": "m.room.encryption",
+                               "content": {"algorithm": "m.megolm.v1.aes-sha2"}}],
         })["room_id"]
         direct.setdefault(to, []).append(room_id)
         api(token, "PUT", "/user/%s/account_data/m.direct" % q(me), direct)
@@ -102,44 +113,95 @@ def build_message(ev):
     return text if len(text) <= MAX_LEN else text[:MAX_LEN - 1] + "…"
 
 
-def send(token, text):
-    """Send text, return the room id."""
-    room = dm_room(token)
-    path = "/rooms/%s/send/m.room.message/%s" % (q(room), uuid.uuid4().hex)
+def daemon(req, timeout=60):
+    """Send one request to the daemon and return its answer. Starts the daemon when needed."""
+    deadline = time.time() + 12
+    started = False
+    while True:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(timeout)
+        try:
+            s.connect(SOCK)
+            break
+        except OSError:
+            s.close()
+            if time.time() > deadline:
+                raise RuntimeError("daemon does not start, see " + LOG)
+            if not started:
+                os.makedirs(RUN_DIR, mode=0o700, exist_ok=True)
+                with open(LOG, "a") as log:
+                    subprocess.Popen(
+                        [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "matrixd.py")],
+                        stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+                started = True
+            time.sleep(0.3)
+    with s:
+        s.sendall(json.dumps(req).encode() + b"\n")
+        r = json.loads(s.makefile().readline() or '{"error": "daemon closed the connection, see %s"}' % LOG)
+    if "error" in r:
+        raise RuntimeError(r["error"])
+    return r
+
+
+def send(text):
+    daemon({"send": text})
+
+
+def inbox_pos():
     try:
-        api(token, "PUT", path, {"msgtype": "m.text", "body": text})
-    except urllib.error.HTTPError as e:
-        if e.code != 403:
-            raise
-        # left or forgotten room - drop the cache and retry once with a fresh lookup
-        os.remove(CACHE_FILE)
-        room = dm_room(token)
-        api(token, "PUT", "/rooms/%s/send/m.room.message/%s" % (q(room), uuid.uuid4().hex),
-            {"msgtype": "m.text", "body": text})
-    return room
+        return os.path.getsize(INBOX)
+    except OSError:
+        return 0
 
 
-def sync(token, room, since=None, timeout_ms=0):
-    filt = json.dumps({"room": {"rooms": [room], "timeline": {"limit": 50 if since else 0}},
-                       "presence": {"not_types": ["*"]}, "account_data": {"not_types": ["*"]}})
-    path = "/sync?timeout=%d&filter=%s" % (timeout_ms, q(filt))
-    if since:
-        path += "&since=" + q(since)
-    return api(token, "GET", path, timeout=timeout_ms / 1000 + 10)
+def read_inbox(pos):
+    """Messages the daemon received after byte position pos: ([{id, body}], new pos)."""
+    msgs = []
+    try:
+        with open(INBOX, "rb") as f:
+            f.seek(pos)
+            for line in f:
+                if not line.endswith(b"\n"):
+                    break
+                pos += len(line)
+                msgs.append(json.loads(line))
+    except OSError:
+        pass
+    return msgs, pos
 
 
-def wait_reply(token, room, since, sender):
-    """First text message from sender after `since`, or None after WAIT seconds."""
+def wait_reply(pos):
+    """First message after inbox position pos, or None after WAIT seconds."""
     deadline = time.time() + WAIT
-    while (left := deadline - time.time()) > 0:
-        r = sync(token, room, since, int(min(left, 30) * 1000))
-        since = r["next_batch"]
-        timeline = r.get("rooms", {}).get("join", {}).get(room, {}).get("timeline", {})
-        for e in timeline.get("events", []):
-            body = (e.get("content") or {}).get("body", "").strip()
-            if e.get("type") == "m.room.message" and e.get("sender") == sender and body:
-                return body
+    while time.time() < deadline:
+        msgs, pos = read_inbox(pos)
+        if msgs:
+            return msgs[0]
+        time.sleep(0.5)
     return None
+
+
+def set_wait(state):
+    os.makedirs(os.path.dirname(WAIT_FILE), exist_ok=True)
+    with open(WAIT_FILE, "w") as f:
+        json.dump(state, f)
+
+
+def consumed_reply():
+    """Block while a hook waits for a reply, then return the event id it took.
+
+    listen.py calls this so a reply read by the hook is not reported twice.
+    """
+    while True:
+        try:
+            with open(WAIT_FILE) as f:
+                state = json.load(f)
+            fresh = time.time() - os.path.getmtime(WAIT_FILE) < WAIT + 30
+        except (OSError, ValueError):
+            return None
+        if not (state.get("waiting") and fresh):
+            return state.get("consumed")
+        time.sleep(0.5)
 
 
 def decide(name, reply):
@@ -157,28 +219,32 @@ def decide(name, reply):
 
 
 def main():
-    try:
-        with open(TOKEN_FILE) as f:
-            token = f.read().strip()
-    except OSError:
+    if not os.path.exists(TOKEN_FILE):
+        return
+    if sys.argv[1:2] == ["--send"]:
+        send(" ".join(sys.argv[2:]))
         return
     raw = sys.stdin.read() if not sys.stdin.isatty() else ""
     ev = json.loads(raw) if raw.strip() else {"hook_event_name": "Test", "cwd": os.getcwd()}
     name = ev.get("hook_event_name")
     text = build_message(ev)
     if name not in ("PermissionRequest", "Stop"):
-        send(token, text)
+        send(text)
         return
     hint = "y / n [reason]" if name == "PermissionRequest" else "a reply continues the session"
     # ❓ up front marks messages that wait for an answer; the rest are info only
     text = "❓ %s\n\n↩️ Reply: %s (%d min)" % (text, hint, WAIT // 60)
-    sender = target_mxid(token)[0]
-    # take the sync position before sending so older messages are never read as the answer
-    since = sync(token, dm_room(token))["next_batch"]
-    room = send(token, text)
-    reply = wait_reply(token, room, since, sender)
+    reply = None
+    set_wait({"waiting": True})
+    try:
+        # take the inbox position before sending so older messages are never read as the answer
+        pos = inbox_pos()
+        send(text)
+        reply = wait_reply(pos)
+    finally:
+        set_wait({"consumed": reply["id"] if reply else None})
     if reply:
-        print(json.dumps(decide(name, reply)))
+        print(json.dumps(decide(name, reply["body"])))
 
 
 if __name__ == "__main__":
