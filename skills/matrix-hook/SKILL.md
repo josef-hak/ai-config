@@ -57,18 +57,19 @@ waits for a background task.
 
 The DM room is end-to-end encrypted. The daemon needs its own device for that:
 
-- `python3 ~/.claude/skills/matrix-hook/scripts/matrixd.py --login` asks for the account's
-  password, creates the device and saves its token to `~/.config/matrix-token`. Run it
-  yourself in a terminal (in Claude Code: `! python3 ... --login`), so the password stays
-  out of the transcript.
-- A token copied from Element does not work: its keys stay in the browser. The daemon sees
-  this, turns encryption off and logs it. It then sends plain text and reads only plain rooms.
+- Put the account's password into `~/.config/matrix-token` (mode 600). The daemon logs in
+  with it once as user `MATRIX_USER` (default: the short host name), which creates the
+  device, and keeps the device's token in `~/.local/share/claude-matrix-hook/session.json`.
+  A changed password file makes it log in again.
+- If the login is refused, the daemon takes the file's content as an access token. A token
+  copied from Element works only without encryption: its keys stay in the browser. The daemon
+  sees this, turns encryption off and logs it. It then sends plain text and reads only plain rooms.
 - Keys are in `~/.local/share/claude-matrix-hook/`. Do not delete it - the device cannot be
-  used without them; run `--login` again if it is lost.
+  used without them; if it is lost, delete the whole directory and the daemon logs in again.
 - The device is not verified, so the target's client shows a warning. If that client is set
   to never send to unverified devices, the daemon cannot read the messages.
 - A message the daemon cannot decrypt arrives as "[encrypted message that could not be read ...]".
-  Messages sent before `--login` stay unreadable.
+  Messages sent before the device existed stay unreadable.
 
 Every message is prefixed with `[<project dir> @ <host>]` and capped at 600 chars.
 `idle_prompt` is left out - it duplicates `Stop` a minute later.
@@ -76,8 +77,8 @@ Every message is prefixed with `[<project dir> @ <host>]` and capped at 600 char
 ## Setup
 
 1. `sudo apt install python3-matrix-nio python3-olm` (or `pip install "matrix-nio[e2e]"`).
-   Token of a bot/user account on matrix.jhak.cz in `~/.config/matrix-token`, mode 600:
-   run `matrixd.py --login` (see Encryption). Never echo the token into the transcript.
+   Password (or access token) of a bot/user account on matrix.jhak.cz in
+   `~/.config/matrix-token`, mode 600 (see Encryption). Never echo it into the transcript.
    No token file → the hook silently does nothing.
 2. Hooks in `~/.claude/settings.json` (already in this repo's `claude/settings-*.json`):
 
@@ -103,7 +104,7 @@ must accept the invite once.
 
 ## Overrides (env)
 
-`MATRIX_HOMESERVER` (default `https://matrix.jhak.cz`), `MATRIX_TOKEN_FILE`,
+`MATRIX_HOMESERVER` (default `https://matrix.jhak.cz`), `MATRIX_TOKEN_FILE`, `MATRIX_USER`,
 `MATRIX_TO` (localpart or full `@user:server`, default `admin`), `MATRIX_WAIT` (seconds, default 180).
 
 ## Disabling
