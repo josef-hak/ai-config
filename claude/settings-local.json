@@ -103,7 +103,7 @@
           {
             "type": "command",
             "command": "python3 ~/.claude/skills/matrix-hook/scripts/notify.py",
-            "timeout": 15
+            "timeout": 30
           }
         ]
       }
