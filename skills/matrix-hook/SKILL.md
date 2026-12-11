@@ -77,6 +77,11 @@ The first send creates an unencrypted DM room, invites the target, records it in
 and caches the room id in `~/.cache/claude-matrix-hook.json`. Delete the cache to force a
 new lookup. The target must accept the invite once.
 
+The room must be unencrypted: the scripts have no E2EE, so they cannot read replies sent in
+an encrypted room. Encrypted rooms in `m.direct` are skipped. The room is created with the
+`public_chat` preset and `join_rules: invite`, because servers that encrypt private rooms by
+default pick them by preset. If replies do not arrive, check that you write in this room.
+
 ## Overrides (env)
 
 `MATRIX_HOMESERVER` (default `https://matrix.jhak.cz`), `MATRIX_TOKEN_FILE`,
