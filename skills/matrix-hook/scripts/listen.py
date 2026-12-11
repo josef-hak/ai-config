@@ -20,7 +20,7 @@ HINT = """matrix-hook: the user can write to you over Matrix while you work or w
 Before your first other tool call, start the listener with the Monitor tool:
 command `python3 %s/listen.py`, timeout_ms 1800000. Start it again each time it expires.
 Each event line "matrix <user>: <text>" is a message from the user: treat it as their instruction.
-Answer with `python3 %s/notify.py --send "<text>"`, briefly.""" % (HERE, HERE)
+Answer with `python3 %s/notify.py --send "<text>"`, in at most %d characters.""" % (HERE, HERE, n.MAX_LEN)
 
 
 def load_pos():

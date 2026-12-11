@@ -206,7 +206,8 @@ def consumed_reply():
 
 def decide(name, reply):
     if name == "Stop":
-        return {"decision": "block", "reason": "Reply from the user via Matrix: " + reply}
+        return {"decision": "block", "reason": "Reply from the user via Matrix: %s\n"
+                "Your answer is sent to Matrix and cut at %d characters: keep it shorter." % (reply, MAX_LEN)}
     word, _, rest = reply.partition(" ")
     word = word.lower().rstrip(".!,")
     if word in ALLOW:
