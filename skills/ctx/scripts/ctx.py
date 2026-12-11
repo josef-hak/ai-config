@@ -32,9 +32,11 @@ def main():
         sys.exit("ctx: no usage in " + path)
     tokens = sum(usage.get(k, 0) for k in
                  ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-    print("ctx: {:,} tokens, {:.0f} % of {:,} ({}, {})".format(
-        tokens, 100 * tokens / WINDOW, WINDOW, model, os.path.basename(cwd or "?")).replace(",", " "))
+    def num(n):
+        return "{:,}".format(n).replace(",", " ")
 
+    print("ctx: %s tokens, %.0f %% of %s (%s, %s)" % (
+        num(tokens), 100 * tokens / WINDOW, num(WINDOW), model, os.path.basename(cwd or "?")))
 
 if __name__ == "__main__":
     main()
