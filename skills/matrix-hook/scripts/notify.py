@@ -49,6 +49,16 @@ def target_mxid(token):
     return "@%s:%s" % (TO_LOCALPART, me.split(":", 1)[1]), me
 
 
+def encrypted(token, room):
+    try:
+        api(token, "GET", "/rooms/%s/state/m.room.encryption" % q(room))
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        return False
+    return True
+
+
 def dm_room(token):
     try:
         with open(CACHE_FILE) as f:
@@ -66,12 +76,19 @@ def dm_room(token):
         if e.code != 404:
             raise
     joined = set(api(token, "GET", "/joined_rooms")["joined_rooms"])
-    room_id = next((r for r in direct.get(to, []) if r in joined), None)
+    # replies in an encrypted room cannot be read, this script has no E2EE
+    room_id = next((r for r in direct.get(to, []) if r in joined and not encrypted(token, r)), None)
     if not room_id:
         room_id = api(token, "POST", "/createRoom", {
             "is_direct": True,
             "invite": [to],
-            "preset": "trusted_private_chat",
+            # servers that encrypt private rooms by default do it by preset, so take
+            # the public preset and make the room private by hand
+            "preset": "public_chat",
+            "initial_state": [
+                {"type": "m.room.join_rules", "content": {"join_rule": "invite"}},
+                {"type": "m.room.history_visibility", "content": {"history_visibility": "shared"}},
+            ],
         })["room_id"]
         direct.setdefault(to, []).append(room_id)
         api(token, "PUT", "/user/%s/account_data/m.direct" % q(me), direct)
