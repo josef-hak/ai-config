@@ -50,6 +50,9 @@ waits for a background task.
   The inbox position is kept in `~/.cache/claude-matrix-listen.json` (used for 1 hour), so
   messages sent between two runs are not lost.
 - A listener line is a message from the user. Treat it as their instruction.
+- Commands start with `-`. The listener answers the ones it knows itself and does not pass
+  them to Claude: `-ctx` (context usage, needs the ctx skill). Any other message, also an
+  unknown `-` command, goes to Claude.
 - Answer: `python3 ~/.claude/skills/matrix-hook/scripts/notify.py --send "<text>"`.
   After a `--send` the next `Stop` sends nothing, so the answer does not arrive twice.
 - The `SessionStart` hook (`listen.py --hint`) puts these steps into Claude's context.

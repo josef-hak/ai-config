@@ -7,6 +7,7 @@ The inbox position is kept in a state file, so a restart misses nothing.
 """
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -21,6 +22,20 @@ Before your first other tool call, start the listener with the Monitor tool:
 command `python3 %s/listen.py`, timeout_ms 1800000. Start it again each time it expires.
 Each event line "matrix <user>: <text>" is a message from the user: treat it as their instruction.
 Answer with `python3 %s/notify.py --send "<text>"`, in at most %d characters.""" % (HERE, HERE, n.MAX_LEN)
+
+
+# messages that start with "-" are commands; these are answered here, without Claude
+COMMANDS = {"-ctx": ["python3", os.path.expanduser("~/.claude/skills/ctx/scripts/ctx.py")]}
+
+
+def command(body):
+    """Run a known command and send its output. False when body is not one."""
+    argv = COMMANDS.get(body.strip().lower())
+    if not argv or not os.path.exists(argv[-1]):
+        return False
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+    n.send((r.stdout + r.stderr).strip() or "%s: no output" % body)
+    return True
 
 
 def load_pos():
@@ -50,9 +65,16 @@ def main():
         if msgs:
             skip = n.consumed_reply()
             for m in msgs:
-                if m["id"] != skip:
+                if m["id"] == skip:
+                    continue
+                try:
+                    done = command(m["body"])
+                except Exception as e:
+                    print("matrix-listen: %s" % e, file=sys.stderr)
+                    done = False
+                if not done:
                     print("matrix %s: %s" % (sender, " ".join(m["body"].split())), flush=True)
-                    n.react(m["id"])
+                n.react(m["id"])
         if msgs or time.time() - checked > 60:
             checked = time.time()
             with open(STATE_FILE, "w") as f:
