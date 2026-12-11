@@ -7,23 +7,24 @@ the server themselves:
 - the daemon appends each message from the target user to INBOX, one JSON line each
 
 notify.py starts the daemon when it is needed. Needs matrix-nio with e2e support.
-`matrixd.py --login` creates the daemon's own device and stores its token.
 """
 import asyncio
 import fcntl
-import getpass
+import hashlib
 import json
 import os
-import signal
 import socket
 import sys
 import time
+import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import notify as n
 
 STORE_DIR = os.path.expanduser("~/.local/share/claude-matrix-hook")
+SESSION_FILE = STORE_DIR + "/session.json"
 LOCK = n.RUN_DIR + "/lock"
+USER = os.environ.get("MATRIX_USER") or socket.gethostname().split(".")[0]
 # after a restart the server sends again what came while the daemon was down; skip old ones
 MAX_AGE = 600
 UNREADABLE = "[encrypted message that could not be read - see SKILL.md, Encryption]"
@@ -41,19 +42,52 @@ def own_keys(token, user, device):
     return device not in keys["device_keys"].get(user, {})
 
 
+def session():
+    """Access token to use. The token file holds the account password or an access token.
+
+    With a password the daemon logs in once and keeps the token of its own device.
+    An access token copied from Element also works, but without encryption.
+    """
+    with open(n.TOKEN_FILE) as f:
+        secret = f.read().strip()
+    digest = hashlib.sha256(secret.encode()).hexdigest()
+    try:
+        with open(SESSION_FILE) as f:
+            saved = json.load(f)
+        if saved["secret"] == digest:
+            return saved["token"]
+    except (OSError, ValueError, KeyError):
+        pass
+    try:
+        r = n.api(None, "POST", "/login", {
+            "type": "m.login.password",
+            "identifier": {"type": "m.id.user", "user": USER},
+            "password": secret,
+            "initial_device_display_name": "claude-matrix-hook @ " + socket.gethostname().split(".")[0],
+        })
+    except urllib.error.HTTPError as e:
+        if e.code not in (400, 401, 403):
+            raise
+        return secret  # not a password, so it is an access token
+    fd = os.open(SESSION_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"secret": digest, "token": r["access_token"]}, f)
+    log("logged in as %s, new device %s" % (r["user_id"], r["device_id"]))
+    return r["access_token"]
+
+
 async def run():
     from nio import AsyncClient, AsyncClientConfig, MegolmEvent, RoomMessageText, RoomSendResponse, SyncError
 
-    with open(n.TOKEN_FILE) as f:
-        token = f.read().strip()
+    os.makedirs(STORE_DIR, mode=0o700, exist_ok=True)
+    token = session()
     who = n.api(token, "GET", "/account/whoami")
     user, device = who["user_id"], who["device_id"]
     room = n.dm_room(token)
     target = n.target_mxid(token)[0]
     e2ee = own_keys(token, user, device)
     if not e2ee:
-        log("device %s has keys of another client - encryption is off, run matrixd.py --login" % device)
-    os.makedirs(STORE_DIR, mode=0o700, exist_ok=True)
+        log("device %s has keys of another client - encryption is off, see SKILL.md, Encryption" % device)
     client = AsyncClient(n.HOMESERVER, user, device_id=device, store_path=STORE_DIR,
                          config=AsyncClientConfig(encryption_enabled=e2ee, store_sync_tokens=e2ee))
     client.restore_login(user, device, token)
@@ -110,36 +144,7 @@ async def run():
             await asyncio.sleep(10)
 
 
-def login():
-    """Create an own device for the daemon. An access token copied from Element will not do:
-    its keys stay in the browser."""
-    default = ""
-    try:
-        with open(n.TOKEN_FILE) as f:
-            default = n.api(f.read().strip(), "GET", "/account/whoami")["user_id"]
-    except Exception:
-        pass
-    user = input("Matrix user id [%s]: " % default).strip() or default
-    r = n.api(None, "POST", "/login", {
-        "type": "m.login.password",
-        "identifier": {"type": "m.id.user", "user": user},
-        "password": getpass.getpass("Password: "),
-        "initial_device_display_name": "claude-matrix-hook @ " + socket.gethostname().split(".")[0],
-    })
-    fd = os.open(n.TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(r["access_token"] + "\n")
-    try:
-        with open(LOCK) as f:
-            os.kill(int(f.read()), signal.SIGTERM)
-    except (OSError, ValueError):
-        pass
-    print("Logged in as %s, device %s. Token saved to %s." % (r["user_id"], r["device_id"], n.TOKEN_FILE))
-
-
 def main():
-    if sys.argv[1:2] == ["--login"]:
-        return login()
     os.makedirs(n.RUN_DIR, mode=0o700, exist_ok=True)
     lock = open(LOCK, "a+")
     try:
