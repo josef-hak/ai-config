@@ -3,7 +3,7 @@
 
 For PermissionRequest and Stop it then waits for the target's reply and answers the hook
 with it. Reads the hook JSON from stdin. Never fails the hook - errors go to stderr, exit 0.
-`notify.py --send <text>` sends the text only.
+`notify.py --send <text>` sends the text only, `notify.py --file <path>` sends a file or image.
 
 Messages go through the daemon (matrixd.py), which holds the encryption keys. This file
 needs only the standard library.
@@ -239,6 +239,9 @@ def decide(name, reply):
 
 def main():
     if not os.path.exists(TOKEN_FILE):
+        return
+    if sys.argv[1:2] == ["--file"]:
+        daemon({"file": os.path.abspath(sys.argv[2])})
         return
     if sys.argv[1:2] == ["--send"]:
         send(" ".join(sys.argv[2:]))

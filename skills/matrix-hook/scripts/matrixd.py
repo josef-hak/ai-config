@@ -3,7 +3,7 @@
 
 Only one process may use the encryption keys, so notify.py and listen.py do not talk to
 the server themselves:
-- they send through the unix socket SOCK: {"send": text}, {"react": event id} or {"ping": 1},
+- they send through the unix socket SOCK: {"send": text}, {"file": path}, {"react": event id} or {"ping": 1},
   one JSON line each way
 - the daemon appends each message from the target user to INBOX, one JSON line each
 
@@ -13,6 +13,7 @@ import asyncio
 import fcntl
 import hashlib
 import json
+import mimetypes
 import os
 import socket
 import sys
@@ -78,7 +79,7 @@ def session():
 
 
 async def run():
-    from nio import AsyncClient, AsyncClientConfig, MegolmEvent, RoomMessageText, RoomSendResponse, SyncError
+    from nio import AsyncClient, AsyncClientConfig, MegolmEvent, RoomMessageText, RoomSendResponse, SyncError, UploadResponse
 
     os.makedirs(STORE_DIR, mode=0o700, exist_ok=True)
     token = session()
@@ -108,6 +109,26 @@ async def run():
             with open(n.INBOX, "a") as f:
                 f.write(json.dumps({"id": event.event_id, "body": body}) + "\n")
 
+    async def send_file(path):
+        """Upload a file (encrypted when the room is) and send it; images are shown inline."""
+        mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        encrypt = e2ee and client.rooms[room].encrypted
+        with open(path, "rb") as f:
+            up, keys = await client.upload(f, content_type=mime, filename=os.path.basename(path),
+                                           encrypt=encrypt, filesize=os.path.getsize(path))
+        if not isinstance(up, UploadResponse):
+            raise RuntimeError(str(up))
+        content = {"msgtype": "m.image" if mime.startswith("image/") else "m.file",
+                   "body": os.path.basename(path),
+                   "info": {"mimetype": mime, "size": os.path.getsize(path)}}
+        if encrypt:
+            content["file"] = {"url": up.content_uri, **keys}
+        else:
+            content["url"] = up.content_uri
+        r = await client.room_send(room, "m.room.message", content, ignore_unverified_devices=True)
+        if not isinstance(r, RoomSendResponse):
+            raise RuntimeError(str(r))
+
     async def handle(reader, writer):
         try:
             req = json.loads(await reader.readline())
@@ -118,6 +139,8 @@ async def run():
                                            ignore_unverified_devices=True)
                 if not isinstance(r, RoomSendResponse):
                     raise RuntimeError(str(r))
+            if "file" in req:
+                await send_file(req["file"])
             if "react" in req:
                 await client.room_send(room, "m.reaction", {"m.relates_to": {
                     "rel_type": "m.annotation", "event_id": req["react"], "key": "👀"}},
