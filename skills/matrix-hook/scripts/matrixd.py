@@ -110,7 +110,7 @@ async def run():
                 f.write(json.dumps({"id": event.event_id, "body": body}) + "\n")
 
     async def send_file(path):
-        """Upload a file (encrypted when the room is) and send it; images are shown inline."""
+        """Upload a file (encrypted when the room is) and send it; media are shown inline."""
         mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
         encrypt = e2ee and client.rooms[room].encrypted
         with open(path, "rb") as f:
@@ -118,7 +118,8 @@ async def run():
                                            encrypt=encrypt, filesize=os.path.getsize(path))
         if not isinstance(up, UploadResponse):
             raise RuntimeError(str(up))
-        content = {"msgtype": "m.image" if mime.startswith("image/") else "m.file",
+        kind = mime.split("/")[0]
+        content = {"msgtype": "m." + kind if kind in ("image", "audio", "video") else "m.file",
                    "body": os.path.basename(path),
                    "info": {"mimetype": mime, "size": os.path.getsize(path)}}
         if encrypt:

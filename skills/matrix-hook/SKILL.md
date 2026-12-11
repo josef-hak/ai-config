@@ -55,8 +55,8 @@ waits for a background task.
   unknown `-` command, goes to Claude.
 - Answer: `python3 ~/.claude/skills/matrix-hook/scripts/notify.py --send "<text>"`.
   After a `--send` the next `Stop` sends nothing, so the answer does not arrive twice.
-- A file or image: `notify.py --file <path>`. Images are shown inline. It is encrypted like
-  the messages.
+- A file: `notify.py --file <path>`. Images, audio and video are shown inline. It is
+  encrypted like the messages.
 - The `SessionStart` hook (`listen.py --hint`) puts these steps into Claude's context.
 - While a hook waits for a reply, the listener holds its messages and then drops the one the
   hook took, so no reply is handled twice.
