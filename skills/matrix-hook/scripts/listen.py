@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Print each new Matrix DM from the target as one stdout line, for the Monitor tool.
 
-The sync position is kept in a state file, so a restart misses nothing.
+The daemon (matrixd.py) receives the messages; this script follows its inbox file.
+The inbox position is kept in a state file, so a restart misses nothing.
 `listen.py --hint` prints the SessionStart text that tells Claude to start the listener.
 """
 import json
@@ -22,45 +23,44 @@ Each event line "matrix <user>: <text>" is a message from the user: treat it as 
 Answer with `python3 %s/notify.py --send "<text>"`, briefly.""" % (HERE, HERE)
 
 
-def load_since():
+def load_pos():
     try:
         # an old position would replay messages from an earlier session
         if time.time() - os.path.getmtime(STATE_FILE) < STATE_MAX_AGE:
             with open(STATE_FILE) as f:
-                return json.load(f)["since"]
+                pos = json.load(f)["pos"]
+            if pos <= n.inbox_pos():
+                return pos
     except (OSError, ValueError, KeyError):
         pass
-    return None
+    return n.inbox_pos()
 
 
 def main():
-    try:
-        with open(n.TOKEN_FILE) as f:
-            token = f.read().strip()
-    except OSError:
+    if not os.path.exists(n.TOKEN_FILE):
         return
     if sys.argv[1:2] == ["--hint"]:
         print(HINT)
         return
-    room = n.dm_room(token)
-    sender = n.target_mxid(token)[0]
-    since = load_since() or n.sync(token, room)["next_batch"]
+    sender = n.daemon({"ping": 1})["target"]
+    pos = load_pos()
+    checked = 0
     while True:
-        try:
-            r = n.sync(token, room, since, 30000)
-        except Exception as e:
-            print("matrix-listen: %s" % e, file=sys.stderr)
-            time.sleep(30)
-            continue
-        msgs = n.messages(r, room, sender)
+        msgs, pos = n.read_inbox(pos)
         if msgs:
             skip = n.consumed_reply()
-            for event_id, body in msgs:
-                if event_id != skip:
-                    print("matrix %s: %s" % (sender, " ".join(body.split())), flush=True)
-        since = r["next_batch"]
-        with open(STATE_FILE, "w") as f:
-            json.dump({"since": since}, f)
+            for m in msgs:
+                if m["id"] != skip:
+                    print("matrix %s: %s" % (sender, " ".join(m["body"].split())), flush=True)
+        if msgs or time.time() - checked > 60:
+            checked = time.time()
+            with open(STATE_FILE, "w") as f:
+                json.dump({"pos": pos}, f)
+            try:
+                n.daemon({"ping": 1})  # starts the daemon again if it died
+            except Exception as e:
+                print("matrix-listen: %s" % e, file=sys.stderr)
+        time.sleep(1)
 
 
 if __name__ == "__main__":
