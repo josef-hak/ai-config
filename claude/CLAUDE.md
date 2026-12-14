@@ -18,3 +18,4 @@
 ## Git
 - Never put "Co-Authored-By: Claude" or "Generated with Claude Code" in commit messages.
 - Commit messages short and factual, in the style of the repository's history.
+- No slash (`/`) in branch names, it breaks CI; use a dash (`fix-foo`, not `fix/foo`).
