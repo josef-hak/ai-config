@@ -75,8 +75,13 @@ The DM room is end-to-end encrypted. The daemon needs its own device for that:
   sees this, turns encryption off and logs it. It then sends plain text and reads only plain rooms.
 - Keys are in `~/.local/share/claude-matrix-hook/`. Do not delete it - the device cannot be
   used without them; if it is lost, delete the whole directory and the daemon logs in again.
-- The device is not verified, so the target's client shows a warning. If that client is set
-  to never send to unverified devices, the daemon cannot read the messages.
+- A new device is not verified, so Element warns "encrypted by a device not verified by its owner".
+  To fix it, log in to Element as `MATRIX_USER`, open Settings → Sessions → the daemon's device →
+  Verify, and choose emoji. The daemon answers the request, posts its emoji to the DM ("🔑 Verification")
+  and confirms on its own side. Click "They match" in Element only if the emoji are the same.
+  The account signs the device, and the warning goes away. Verifying from the target's account alone
+  does not remove it. Until the device is verified, a client set to never send to unverified devices
+  keeps the daemon from reading the messages.
 - A message the daemon cannot decrypt arrives as "[encrypted message that could not be read ...]".
   Messages sent before the device existed stay unreadable.
 

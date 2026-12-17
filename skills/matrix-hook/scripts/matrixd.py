@@ -79,7 +79,9 @@ def session():
 
 
 async def run():
-    from nio import AsyncClient, AsyncClientConfig, MegolmEvent, RoomMessageText, RoomSendResponse, SyncError, UploadResponse
+    from nio import (AsyncClient, AsyncClientConfig, KeyVerificationCancel, KeyVerificationEvent,
+                     KeyVerificationKey, KeyVerificationMac, KeyVerificationStart, MegolmEvent, RoomMessageText,
+                     RoomSendResponse, SyncError, ToDeviceMessage, UnknownToDeviceEvent, UploadResponse)
 
     os.makedirs(STORE_DIR, mode=0o700, exist_ok=True)
     token = session()
@@ -154,7 +156,48 @@ async def run():
         await writer.drain()
         writer.close()
 
+    async def on_verification(event):
+        """SAS (emoji) verification started from Element, by the target or our own account."""
+        if event.sender not in (user, target):
+            return
+        if isinstance(event, UnknownToDeviceEvent):
+            # nio has no request/ready step; answer it so Element can start SAS
+            if event.source.get("type") == "m.key.verification.request":
+                c = event.source["content"]
+                # the start event is dropped unless nio knows the device
+                client.olm.users_for_key_query.add(event.sender)
+                await client.keys_query()
+                await client.to_device(ToDeviceMessage("m.key.verification.ready", event.sender, c["from_device"], {
+                    "from_device": device, "methods": ["m.sas.v1"], "transaction_id": c["transaction_id"]}))
+                log("verification request from %s %s" % (event.sender, c["from_device"]))
+            return
+        txid = event.transaction_id
+        if isinstance(event, KeyVerificationStart):
+            if txid in client.key_verifications:
+                await client.accept_key_verification(txid)
+            else:
+                log("verification start from an unknown device %s - send the request again" % event.from_device)
+        elif isinstance(event, KeyVerificationKey):
+            sas = client.key_verifications[txid]
+            await client.send_to_device_messages()  # our key must go before our MAC
+            emoji = " ".join("%s %s" % e for e in sas.get_emoji())
+            log("verification emoji: " + emoji)
+            await client.room_send(room, "m.room.message", {"msgtype": "m.text", "body":
+                "🔑 Verification - confirm in Element only if it shows the same: " + emoji},
+                ignore_unverified_devices=True)
+            await client.confirm_short_auth_string(txid)
+        elif isinstance(event, KeyVerificationMac):
+            sas = client.key_verifications.get(txid)
+            if sas and sas.verified:
+                await client.to_device(ToDeviceMessage("m.key.verification.done", event.sender,
+                                                       sas.other_olm_device.id, {"transaction_id": txid}))
+                log("verified %s %s" % (event.sender, sas.other_olm_device.id))
+        elif isinstance(event, KeyVerificationCancel):
+            log("verification canceled: %s" % event.reason)
+
     client.add_event_callback(on_message, (RoomMessageText, MegolmEvent))
+    if e2ee:
+        client.add_to_device_callback(on_verification, (KeyVerificationEvent, UnknownToDeviceEvent))
     if os.path.exists(n.SOCK):
         os.remove(n.SOCK)
     await asyncio.start_unix_server(handle, path=n.SOCK)
